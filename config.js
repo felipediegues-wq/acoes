@@ -16,7 +16,11 @@ window.APP_CONFIG = {
     // vão sem token (não gastam a cota). Conta: tickers pagos × (60/intervalo) × 8h × 22 dias,
     // por aparelho aberto. A cota é janela móvel de 30 dias (≈ 33/dia).
     //   60 min → 2 ações + Ibovespa ≈ 30/dia + mercado 5/dia (ok com 1 aparelho)
-    ATUALIZAR_AUTO_MIN: 60,
+    // Com a planilha, as rodadas alternam planilha/brapi: 30 min → cada fonte de hora em hora.
+    ATUALIZAR_AUTO_MIN: 30,
+    // Planilha Google com GOOGLEFINANCE (link de compartilhamento). Vale para todos os aparelhos;
+    // em Configurações dá para trocar só no aparelho atual.
+    PLANILHA_COTACOES: '',
     // Teto de consultas com token por dia, por aparelho (o automático para ao atingir).
     BRAPI_LIMITE_DIA: 40,
 

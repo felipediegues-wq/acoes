@@ -7,7 +7,7 @@
     <title>Meus Investimentos</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-    <!-- ?v=26: número da versão — obriga o celular a baixar os arquivos novos em vez de usar os guardados -->
+    <!-- ?v=27: número da versão — obriga o celular a baixar os arquivos novos em vez de usar os guardados -->
     <script>
         // aplica o tema salvo antes de desenhar a página
         (function () {
@@ -18,11 +18,11 @@
             document.documentElement.setAttribute('data-tema', t);
         })();
     </script>
-    <link rel="stylesheet" href="style.css?v=26">
-    <link rel="stylesheet" href="temas.css?v=26">
+    <link rel="stylesheet" href="style.css?v=27">
+    <link rel="stylesheet" href="temas.css?v=27">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
-    <script src="config.js?v=26"></script>
+    <script src="config.js?v=27"></script>
 </head>
 <body>
 
@@ -599,7 +599,16 @@
                 <div class="temas-grade" data-grade-temas></div>
             </section>
             <form id="form-config" class="painel form-grid">
-                <h2>Cotações (brapi.dev)</h2>
+                <h2>Cotações</h2>
+                <label class="largo">Planilha Google de cotações (link)
+                    <input type="url" id="cfg-planilha" placeholder="https://docs.google.com/spreadsheets/d/…" autocomplete="off">
+                </label>
+                <p class="sutil largo" id="cfg-planilha-status"></p>
+                <p class="sutil largo">
+                    A planilha usa GOOGLEFINANCE (grátis, sem cota) e precisa estar compartilhada como
+                    “qualquer pessoa com o link: leitor”. O portal alterna as consultas entre a planilha e a brapi;
+                    o que uma não trouxer, a outra completa.
+                </p>
                 <label class="largo">Token da brapi
                     <input type="password" id="cfg-token" placeholder="cole aqui o token gerado em brapi.dev/dashboard" autocomplete="off">
                 </label>
@@ -608,7 +617,7 @@
                     Sem token, a brapi só responde PETR4, VALE3, MGLU3 e ITUB4 (modo de teste).
                 </p>
                 <div class="form-botoes">
-                    <button type="submit" class="btn">Salvar token</button>
+                    <button type="submit" class="btn">Salvar</button>
                     <button type="button" id="btn-limpar-cache" class="btn btn-sec">Limpar cache de cotações</button>
                 </div>
             </form>
@@ -661,6 +670,6 @@
     </div>
 </div>
 
-<script src="app.js?v=26"></script>
+<script src="app.js?v=27"></script>
 </body>
 </html>

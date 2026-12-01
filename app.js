@@ -21,7 +21,7 @@ function mostrarErro(msg) {
     el.textContent = 'Erro: ' + msg;
     el.classList.remove('oculto');
 }
-window.addEventListener('error', (e) => mostrarErro((e.message || 'desconhecido') + (e.filename ? ` (${e.filename.split('/').pop()}:${e.lineno})` : '')));
+window.addEventListener('error', (e) => (/docs\.google\.com/.test(e.filename || '') || (typeof planilhaEmVoo !== 'undefined' && planilhaEmVoo && /^Script error/i.test(e.message || ''))) ? null : mostrarErro((e.message || 'desconhecido') + (e.filename ? ` (${e.filename.split('/').pop()}:${e.lineno})` : '')));
 window.addEventListener('unhandledrejection', (e) => mostrarErro(e.reason?.message || String(e.reason)));
 
 // ---------- fetch com tempo limite: rede lenta não trava a tela ----------
@@ -511,40 +511,186 @@ function tickersEmUso() {
     return [...t];
 }
 
+// ====================================================================
+// COTAÇÕES — Planilha Google (GOOGLEFINANCE), intercalada com a brapi
+//  A planilha tem uma linha por ticker (coluna A) e colunas com GOOGLEFINANCE.
+//  Compartilhada como "qualquer pessoa com o link: leitor", o portal lê pela
+//  consulta gviz em JSONP (tag <script>), que não depende de CORS e não tem cota.
+//  Rodadas automáticas alternam: planilha → brapi → planilha…; o que uma fonte
+//  não trouxer, a outra completa na mesma rodada. O botão atualizar usa a planilha primeiro.
+// ====================================================================
+const CHAVE_PLANILHA = 'planilha_cotacoes';
+const CHAVE_VEZ = 'cotacao_vez';
+let planilhaEmVoo = 0;
+let statusPlanilha = null;   // { em, ok, n, faltam:[], erro }
+
+function idPlanilha() {
+    const v = String(lerLocal(CHAVE_PLANILHA, '') || APP_CONFIG.PLANILHA_COTACOES || '').trim();
+    const m = v.match(/\/d\/([a-zA-Z0-9_-]{20,})/);
+    return m ? m[1] : (/^[a-zA-Z0-9_-]{20,}$/.test(v) ? v : '');
+}
+
+let seqJsonp = 0;
+function lerPlanilhaGviz(id, ms = 15000) {
+    return new Promise((ok, falha) => {
+        const nome = '__planilha' + (++seqJsonp) + '_' + Date.now();
+        const s = document.createElement('script');
+        let t;
+        const fim = (fn, x) => { clearTimeout(t); window[nome] = () => {}; s.remove(); planilhaEmVoo--; fn(x); };
+        planilhaEmVoo++;
+        t = setTimeout(() => fim(falha, new Error('a planilha não respondeu — está compartilhada como "qualquer pessoa com o link: leitor"?')), ms);
+        window[nome] = (resp) => fim(ok, resp);
+        s.onerror = () => fim(falha, new Error('não consegui abrir a planilha (confira o link e o compartilhamento)'));
+        s.src = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/gviz/tq?headers=1&tqx=out:json;responseHandler:${nome}`;
+        document.head.appendChild(s);
+    });
+}
+
+function numPlanilha(x) {
+    if (x == null || x === '') return null;
+    if (typeof x === 'number') return isFinite(x) ? x : null;
+    let s = String(x).trim().replace(/[^\d,.\-]/g, '');
+    if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+    const n = Number(s);
+    return s && isFinite(n) ? n : null;
+}
+function dataPlanilha(x) {   // "Date(2026,11,1,12,25,0)" (mês começa em 0), no fuso de Brasília
+    const m = /Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+)(?:,(\d+))?)?\)/.exec(String(x || ''));
+    if (!m) return null;
+    const [, a, me, d, h = 0, mi = 0, se = 0] = m.map(Number);
+    return Date.UTC(a, me, d, h + 3, mi, se);   // Brasília = UTC−3 (sem horário de verão)
+}
+
+function interpretarPlanilha(resp) {
+    if (!resp || resp.status === 'error' || !resp.table) {
+        const e = resp?.errors?.[0];
+        throw new Error('planilha: ' + (e?.detailed_message || e?.message || 'resposta inválida'));
+    }
+    const cols = resp.table.cols.map(c => String(c.label || '').trim().toLowerCase()
+        .normalize('NFD').replace(/[̀-ͯ]/g, ''));
+    const col = (nomes, pos) => { for (const n of nomes) { const i = cols.indexOf(n); if (i >= 0) return i; } return pos; };
+    const I = {
+        t: col(['ticker', 'ativo'], 0), preco: col(['preco', 'price', 'cotacao'], 2), ant: col(['anterior', 'closeyest'], 3),
+        ab: col(['abertura', 'priceopen'], 4), max: col(['maxima', 'high'], 5), min: col(['minima', 'low'], 6),
+        vol: col(['volume'], 7), v: col(['variacao', 'changepct'], 8), h: col(['horario', 'tradetime'], 9)
+    };
+    const out = {};
+    for (const row of resp.table.rows || []) {
+        const cel = (i) => row.c?.[i] ? (row.c[i].v ?? row.c[i].f ?? null) : null;
+        let t = normTicker(String(cel(I.t) ?? ''));
+        if (!t) continue;
+        if (t === 'IBOV' || t === 'BVSP') t = IBOV;
+        const preco = numPlanilha(cel(I.preco));
+        if (!preco) continue;                           // #N/A, vazio ou ainda carregando
+        const anterior = numPlanilha(cel(I.ant));
+        let variacao = numPlanilha(cel(I.v));
+        if (variacao == null && anterior) variacao = (preco / anterior - 1) * 100;
+        out[t] = {
+            preco, variacao: variacao ?? 0, anterior,
+            abertura: numPlanilha(cel(I.ab)), maxima: numPlanilha(cel(I.max)), minima: numPlanilha(cel(I.min)),
+            volume: numPlanilha(cel(I.vol)), mercado: dataPlanilha(cel(I.h)), em: Date.now(), fonte: 'planilha'
+        };
+    }
+    return out;
+}
+
+async function cotarViaPlanilha(lista) {
+    const id = idPlanilha();
+    const r = { ok: {}, erro: '' };
+    if (!id) return r;
+    try {
+        const tudo = interpretarPlanilha(await lerPlanilhaGviz(id));
+        for (const t of lista) if (tudo[t]) r.ok[t] = tudo[t];
+        statusPlanilha = { em: Date.now(), ok: true, n: Object.keys(tudo).length,
+                           faltam: [...tickersEmUso(), IBOV].filter(t => !tudo[t]) };
+    } catch (e) {
+        r.erro = e.message;
+        statusPlanilha = { em: Date.now(), ok: false, erro: e.message, faltam: [] };
+    }
+    return r;
+}
+
+async function cotarViaBrapi(lista) {
+    const r = { ok: {}, semRede: 0, status: 0, falhas: [] };
+    for (let i = 0; i < lista.length; i += 4) {          // a fila do buscar() faz uma de cada vez
+        const lote = lista.slice(i, i + 4);
+        const resp = await Promise.allSettled(lote.map(buscarCotacao));
+        resp.forEach((x, k) => {
+            if (x.status === 'fulfilled') r.ok[lote[k]] = { ...x.value, fonte: 'brapi' };
+            else {
+                r.falhas.push(lote[k]);
+                if (x.reason?.status && !r.status) r.status = x.reason.status;
+                if (/tempo esgotado|Failed to fetch|NetworkError|Load failed/i.test(x.reason?.message || '')) r.semRede++;
+            }
+        });
+    }
+    return r;
+}
+
+// fica com a cotação mais recente (pelo horário do pregão) quando as duas fontes divergem
+function maisRecente(velha, nova) {
+    if (!velha || !velha.mercado || !nova.mercado) return nova;
+    if (velha.mercado > nova.mercado + 60 * 1000 && hojeSP() === new Date(velha.mercado).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }))
+        return { ...velha, em: nova.em };
+    return nova;
+}
+
 async function atualizarCotacoes(forcar) {
     const cache = lerLocal(CHAVE_CACHE, {});
-    const tickers = [...tickersEmUso(), IBOV];   // o Ibovespa vem junto (1 chamada a mais)
+    const tickers = [...tickersEmUso(), IBOV];   // o Ibovespa vem junto
     const pendentes = tickers.filter(t => forcar || !cache[t] || Date.now() - cache[t].em > intervaloAutoMs());
-    let falhas = [], semRede = 0, statusFalha = 0;
+    let faltam = [...pendentes], rb = null, erroPlanilha = '';
 
-    for (let i = 0; i < pendentes.length; i += 4) {          // a fila do buscar() faz uma de cada vez
-        const lote = pendentes.slice(i, i + 4);
-        const resp = await Promise.allSettled(lote.map(buscarCotacao));
-        resp.forEach((r, k) => {
-            if (r.status === 'fulfilled') cache[lote[k]] = r.value;
-            else { falhas.push(lote[k]); if (r.reason?.status && !statusFalha) statusFalha = r.reason.status; if (/tempo esgotado|Failed to fetch|NetworkError|Load failed/i.test(r.reason?.message || '')) semRede++; }
-        });
+    if (pendentes.length) {
+        const temPlanilha = !!idPlanilha();
+        const vez = lerLocal(CHAVE_VEZ, 'planilha');
+        const ordem = !temPlanilha ? ['brapi'] : (forcar || vez !== 'brapi') ? ['planilha', 'brapi'] : ['brapi', 'planilha'];
+        if (temPlanilha && !forcar) gravarLocal(CHAVE_VEZ, vez === 'brapi' ? 'planilha' : 'brapi');
+        for (const fonte of ordem) {
+            if (!faltam.length) break;
+            let ok;
+            if (fonte === 'planilha') { const r = await cotarViaPlanilha(faltam); ok = r.ok; erroPlanilha = r.erro; }
+            else { rb = await cotarViaBrapi(faltam); ok = rb.ok; }
+            for (const [t, q] of Object.entries(ok)) cache[t] = maisRecente(cache[t], q);
+            faltam = faltam.filter(t => !ok[t]);
+        }
     }
     gravarLocal(CHAVE_CACHE, cache);
     COTACOES = cache;
-    for (const t of pendentes) if (cache[t]) registrarIntradia(t, cache[t]);
+    for (const t of pendentes) if (cache[t] && !faltam.includes(t)) registrarIntradia(t, cache[t]);
     atualizarInfoCotacao();
     renderIbovTopo();
+    renderStatusPlanilha();
 
-    ibovIndisponivel = falhas.includes(IBOV);
-    falhas = falhas.filter(t => t !== IBOV);
-    if (falhas.length && semRede >= falhas.length) {
+    ibovIndisponivel = faltam.includes(IBOV);
+    const falhas = faltam.filter(t => t !== IBOV);
+    const semRede = rb ? rb.semRede : 0;
+    const extraPlanilha = erroPlanilha ? ` Planilha: ${erroPlanilha}.` : '';
+    if (falhas.length && semRede >= falhas.length && !idPlanilha()) {
         aviso(`A brapi não respondeu a tempo (${falhas.join(', ')}) — internet lenta ou instável? Mostrando os últimos valores guardados; toque em atualizar para tentar de novo.`);
     } else if (falhas.length) {
         const token = lerLocal(CHAVE_TOKEN, '');
-        const motivo = statusFalha ? motivoBrapi(statusFalha) : '';
-        aviso(`Não consegui cotar: ${falhas.join(', ')}.` +
-              (!token ? ' Sem token da brapi só PETR4, VALE3, MGLU3 e ITUB4 funcionam — cadastre o token em Configurações.'
-                      : motivo || ' Confira se o ticker existe na B3.') +
+        const motivo = rb?.status ? motivoBrapi(rb.status) : '';
+        const dica = idPlanilha() && !erroPlanilha ? ` Acrescente ${falhas.length > 1 ? 'esses tickers' : 'esse ticker'} na planilha de cotações.` : '';
+        aviso(`Não consegui cotar: ${falhas.join(', ')}.` + dica + extraPlanilha +
+              (!token ? ' Sem token da brapi só PETR4, VALE3, MGLU3 e ITUB4 funcionam na brapi.'
+                      : motivo || (dica ? '' : ' Confira se o ticker existe na B3.')) +
               ' (usando último valor guardado, se houver)');
     } else {
         aviso('');
     }
+}
+
+function renderStatusPlanilha() {
+    const el = $('cfg-planilha-status');
+    if (!el) return;
+    if (!idPlanilha()) { el.textContent = 'Nenhuma planilha configurada — usando só a brapi.'; el.className = 'sutil largo'; return; }
+    const s = statusPlanilha;
+    if (!s) { el.textContent = 'Planilha configurada — será lida na próxima atualização.'; el.className = 'sutil largo'; return; }
+    el.className = 'sutil largo ' + (s.ok ? (s.faltam.length ? 'aviso-texto' : 'lucro') : 'prejuizo');
+    el.textContent = s.ok
+        ? `Lida ${quandoSP(s.em)}: ${s.n} ticker(s) com cotação.` + (s.faltam.length ? ` Faltam na planilha: ${s.faltam.map(t => t === IBOV ? 'IBOV' : t).join(', ')}.` : ' Todos os seus ativos estão nela.')
+        : `Erro ao ler ${quandoSP(s.em)}: ${s.erro}`;
 }
 
 // ====================================================================
@@ -1460,7 +1606,7 @@ function renderQuadroDia(D, suf = '') {
         (D.linhas.length ? `<div class="m-linha m-dia-total"><strong>Resultado do dia</strong><span class="dir ${classe(D.total)}">${sinalBrl(D.total)}${D.pct != null ? ' · ' + pct(D.pct) : ''}</span></div>` : '');
 
     const c0 = D.linhas.map(l => l.c?.mercado || l.c?.em).filter(Boolean);
-    $$('dia-info').textContent = c0.length ? `cotações buscadas ${quandoSP(Math.min(...D.linhas.map(l => l.c?.em).filter(Boolean)))} · atraso de ~30 min (brapi gratuita)` : '';
+    $$('dia-info').textContent = c0.length ? `cotações buscadas ${quandoSP(Math.min(...D.linhas.map(l => l.c?.em).filter(Boolean)))} · ${[...new Set(D.linhas.map(l => l.c?.fonte).filter(Boolean))].map(f => f === 'planilha' ? 'planilha Google' : 'brapi').join(' + ') || 'brapi'} · atraso de ~20–30 min` : '';
 }
 
 
@@ -2770,11 +2916,16 @@ document.addEventListener('click', async (e) => {
 // CONFIGURAÇÕES
 // ====================================================================
 $('cfg-token').value = lerLocal(CHAVE_TOKEN, '');
+$('cfg-planilha').value = lerLocal(CHAVE_PLANILHA, '') || APP_CONFIG.PLANILHA_COTACOES || '';
+renderStatusPlanilha();
 $('form-config').addEventListener('submit', async (e) => {
     e.preventDefault();
     gravarLocal(CHAVE_TOKEN, $('cfg-token').value.trim());
+    const pl = $('cfg-planilha').value.trim();
+    gravarLocal(CHAVE_PLANILHA, pl === (APP_CONFIG.PLANILHA_COTACOES || '') ? '' : pl);
+    statusPlanilha = null;
     gravarLocal(CHAVE_CACHE, {});
-    alert('Token salvo neste navegador.');
+    alert('Configurações salvas neste navegador.');
     await recarregarTudo(true);
 });
 $('btn-limpar-cache').addEventListener('click', () => {
