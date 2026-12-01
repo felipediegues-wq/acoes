@@ -521,7 +521,7 @@ function tickersEmUso() {
 // ====================================================================
 const CHAVE_PLANILHA = 'planilha_cotacoes';
 const CHAVE_VEZ = 'cotacao_vez';
-let planilhaEmVoo = 0;
+var planilhaEmVoo = 0;   // var: o tratador de erro global lê antes desta linha
 let statusPlanilha = null;   // { em, ok, n, faltam:[], erro }
 
 function idPlanilha() {
