@@ -40,15 +40,30 @@ async function buscar(url, opcoes = {}, ms = 12000) {
     return buscarDireto(url, opcoes, ms);
 }
 
+// Plano gratuito: 1.000 consultas/mês. Se a brapi disser "limite atingido" mesmo consultando
+// uma por vez, é a cota do mês: o portal pausa as consultas com token por 3 h (não gasta à toa).
+const CHAVE_PAUSA = 'brapi_pausa_ate';
+const usaToken = (url, opcoes) => /[?&]token=/.test(url) || !!opcoes?.headers?.Authorization;
+const brapiPausada = () => Date.now() < (Number(lerLocal(CHAVE_PAUSA, 0)) || 0);
+function liberarBrapi() { gravarLocal(CHAVE_PAUSA, 0); }
+
 async function buscarBrapiAgora(url, opcoes, ms) {
+    const comToken = usaToken(url, opcoes);
+    if (comToken && brapiPausada()) {
+        ultimoErroBrapi = { status: 429, em: Date.now() };
+        return new Response(null, { status: 429 });
+    }
     for (let tentativa = 0; ; tentativa++) {
         const res = await buscarDireto(url, opcoes, ms);
         if (res.ok) { ultimoErroBrapi = null; return res; }
         ultimoErroBrapi = { status: res.status, em: Date.now() };
-        if (res.status !== 429 || tentativa >= 3) return res;
+        if (res.status !== 429) return res;
         const ra = Number(res.headers.get('Retry-After'));
-        if (ra > 30) return res;                          // cota do mês esgotada: não adianta insistir
-        await esperar(ra > 0 ? ra * 1000 : 1500 * (tentativa + 1));
+        if (tentativa >= 1 || ra > 30) {                  // continua 429 sozinho na fila = cota do mês
+            if (comToken) gravarLocal(CHAVE_PAUSA, Date.now() + 3 * 3600 * 1000);
+            return res;
+        }
+        await esperar(ra > 0 ? ra * 1000 : 2000);
     }
 }
 
@@ -56,7 +71,7 @@ function motivoBrapi(status) {
     const e = status ? { status } : ultimoErroBrapi;
     if (!e) return '';
     if (e.status === 401) return ' A brapi recusou o token (HTTP 401): ele pode ter expirado ou sido trocado — gere um novo em brapi.dev/dashboard e cole em Configurações.';
-    if (e.status === 429) return ' A brapi respondeu "limite atingido" (HTTP 429): pode ser a cota mensal do plano — confira em brapi.dev/dashboard.';
+    if (e.status === 429) return ' A brapi respondeu "limite atingido" (HTTP 429): a cota do plano gratuito (1.000 consultas/mês) acabou — ela renova na data que aparece em brapi.dev/dashboard/billing. Até lá o portal tenta de novo a cada 3 h (ou quando você toca em atualizar).';
     if (e.status === 403) return ' A brapi disse que o plano não inclui esse dado (HTTP 403).';
     return ` A brapi respondeu HTTP ${e.status}.`;
 }
@@ -376,6 +391,7 @@ async function carregarBanco() {
 }
 
 async function recarregarTudo(forcarCotacao) {
+    if (forcarCotacao) liberarBrapi();
     const btn = $('btn-atualizar');
     btn.disabled = true;
     try {
@@ -434,8 +450,9 @@ function gravarLocal(chave, valor) {
     try { localStorage.setItem(chave, JSON.stringify(valor)); } catch { /* navegador bloqueou */ }
 }
 
+const SEM_TOKEN = new Set(['PETR4', 'VALE3', 'MGLU3', 'ITUB4']);   // a brapi libera estes sem token
 async function consultarBrapi(ticker) {
-    const token = lerLocal(CHAVE_TOKEN, '');
+    const token = SEM_TOKEN.has(ticker) ? '' : lerLocal(CHAVE_TOKEN, '');
     const url = `https://brapi.dev/api/quote/${encodeURIComponent(ticker)}` + (token ? `?token=${encodeURIComponent(token)}` : '');
     const res = await buscar(url);
     if (!res.ok) { const er = new Error(`${ticker}: HTTP ${res.status}`); er.status = res.status; throw er; }
@@ -468,7 +485,7 @@ async function buscarCotacao(ticker) {
 }
 
 function intervaloAutoMs() {
-    return Math.max(5, Number(APP_CONFIG.ATUALIZAR_AUTO_MIN) || 15) * 60 * 1000;
+    return Math.max(5, Number(APP_CONFIG.ATUALIZAR_AUTO_MIN) || 30) * 60 * 1000;
 }
 
 function tickersEmUso() {
@@ -561,7 +578,7 @@ async function buscarListaB3() {
 }
 
 async function atualizarMercado(forcar) {
-    const valido = MERCADO && Date.now() - MERCADO.em < intervaloAutoMs();
+    const valido = MERCADO && Date.now() - MERCADO.em < Math.max(intervaloAutoMs(), 2 * 3600 * 1000);   // 1 consulta a cada 2 h
     if (!forcar && valido) return;
     if (!forcar && MERCADO && !janelaAutomatica() && MERCADO.itens) return;   // fora do pregão a lista não muda
     try {
@@ -721,6 +738,8 @@ function pregaoAberto() {
     return a.diaUtil && a.minutos >= 10 * 60 && a.minutos < FECHAMENTO_MIN;
 }
 
+const quandoSP = (ms) => (new Date(ms).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) === new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+    ? 'às ' : 'em ' + new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' }) + ' às ') + horaSP(ms);
 const horaSP = (ms) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
 let horaCotacao = '';   // usado também no topo da Visão geral do celular
 
@@ -1427,7 +1446,7 @@ function renderQuadroDia(D, suf = '') {
         (D.linhas.length ? `<div class="m-linha m-dia-total"><strong>Resultado do dia</strong><span class="dir ${classe(D.total)}">${sinalBrl(D.total)}${D.pct != null ? ' · ' + pct(D.pct) : ''}</span></div>` : '');
 
     const c0 = D.linhas.map(l => l.c?.mercado || l.c?.em).filter(Boolean);
-    $$('dia-info').textContent = c0.length ? `cotações buscadas às ${horaSP(Math.min(...D.linhas.map(l => l.c?.em).filter(Boolean)))} · atraso de ~30 min (brapi gratuita)` : '';
+    $$('dia-info').textContent = c0.length ? `cotações buscadas ${quandoSP(Math.min(...D.linhas.map(l => l.c?.em).filter(Boolean)))} · atraso de ~30 min (brapi gratuita)` : '';
 }
 
 
@@ -2050,7 +2069,7 @@ function pontosRegistrados(t) {
 
 async function consultarIntradia(t, forcar) {
     const d = INTRADIA[t];
-    if (!forcar && d && Date.now() - d.em < (d.erro ? 30 * 60 * 1000 : 5 * 60 * 1000)) return d;
+    if (!forcar && d && Date.now() - d.em < (d.erro ? 60 * 60 * 1000 : intervaloAutoMs())) return d;
     const token = lerLocal(CHAVE_TOKEN, '');
     try {
         const res = await buscar(`https://brapi.dev/api/quote/${encodeURIComponent(t)}?range=1d&interval=5m` +
