@@ -20,7 +20,7 @@ window.APP_CONFIG = {
     ATUALIZAR_AUTO_MIN: 30,
     // Planilha Google com GOOGLEFINANCE (link de compartilhamento). Vale para todos os aparelhos;
     // em Configurações dá para trocar só no aparelho atual.
-    PLANILHA_COTACOES: '',
+    PLANILHA_COTACOES: 'https://docs.google.com/spreadsheets/d/1DVVyguwVi_QFq0o92e8l4vH3R066YoKoHnzwoOiEVQ0/edit',
     // Teto de consultas com token por dia, por aparelho (o automático para ao atingir).
     BRAPI_LIMITE_DIA: 40,
 
