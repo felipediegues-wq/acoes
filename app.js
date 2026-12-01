@@ -25,7 +25,43 @@ window.addEventListener('error', (e) => mostrarErro((e.message || 'desconhecido'
 window.addEventListener('unhandledrejection', (e) => mostrarErro(e.reason?.message || String(e.reason)));
 
 // ---------- fetch com tempo limite: rede lenta não trava a tela ----------
+// A brapi (plano gratuito) aceita só 1 consulta simultânea por conta: mais que isso volta HTTP 429.
+// Por isso toda chamada à brapi passa por uma fila (uma por vez) e, se vier 429, espera e tenta de novo.
+let filaBrapi = Promise.resolve();
+let ultimoErroBrapi = null;   // { status, em } — usado para explicar o aviso na tela
+const esperar = (ms) => new Promise(r => setTimeout(r, ms));
+
 async function buscar(url, opcoes = {}, ms = 12000) {
+    if (/^https:\/\/brapi\.dev\//.test(url)) {
+        const vez = filaBrapi.then(() => buscarBrapiAgora(url, opcoes, ms));
+        filaBrapi = vez.catch(() => {});
+        return vez;
+    }
+    return buscarDireto(url, opcoes, ms);
+}
+
+async function buscarBrapiAgora(url, opcoes, ms) {
+    for (let tentativa = 0; ; tentativa++) {
+        const res = await buscarDireto(url, opcoes, ms);
+        if (res.ok) { ultimoErroBrapi = null; return res; }
+        ultimoErroBrapi = { status: res.status, em: Date.now() };
+        if (res.status !== 429 || tentativa >= 3) return res;
+        const ra = Number(res.headers.get('Retry-After'));
+        if (ra > 30) return res;                          // cota do mês esgotada: não adianta insistir
+        await esperar(ra > 0 ? ra * 1000 : 1500 * (tentativa + 1));
+    }
+}
+
+function motivoBrapi(status) {
+    const e = status ? { status } : ultimoErroBrapi;
+    if (!e) return '';
+    if (e.status === 401) return ' A brapi recusou o token (HTTP 401): ele pode ter expirado ou sido trocado — gere um novo em brapi.dev/dashboard e cole em Configurações.';
+    if (e.status === 429) return ' A brapi respondeu "limite atingido" (HTTP 429): pode ser a cota mensal do plano — confira em brapi.dev/dashboard.';
+    if (e.status === 403) return ' A brapi disse que o plano não inclui esse dado (HTTP 403).';
+    return ` A brapi respondeu HTTP ${e.status}.`;
+}
+
+async function buscarDireto(url, opcoes = {}, ms = 12000) {
     if (typeof AbortController === 'undefined') return fetch(url, opcoes);
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), ms);
@@ -402,7 +438,7 @@ async function consultarBrapi(ticker) {
     const token = lerLocal(CHAVE_TOKEN, '');
     const url = `https://brapi.dev/api/quote/${encodeURIComponent(ticker)}` + (token ? `?token=${encodeURIComponent(token)}` : '');
     const res = await buscar(url);
-    if (!res.ok) throw new Error(`${ticker}: HTTP ${res.status}`);
+    if (!res.ok) { const er = new Error(`${ticker}: HTTP ${res.status}`); er.status = res.status; throw er; }
     const json = await res.json();
     const r = json.results && json.results[0];
     if (!r || r.regularMarketPrice == null) throw new Error(`${ticker}: sem cotação`);
@@ -448,14 +484,14 @@ async function atualizarCotacoes(forcar) {
     const cache = lerLocal(CHAVE_CACHE, {});
     const tickers = [...tickersEmUso(), IBOV];   // o Ibovespa vem junto (1 chamada a mais)
     const pendentes = tickers.filter(t => forcar || !cache[t] || Date.now() - cache[t].em > intervaloAutoMs());
-    let falhas = [], semRede = 0;
+    let falhas = [], semRede = 0, statusFalha = 0;
 
-    for (let i = 0; i < pendentes.length; i += 4) {          // até 4 consultas em paralelo
+    for (let i = 0; i < pendentes.length; i += 4) {          // a fila do buscar() faz uma de cada vez
         const lote = pendentes.slice(i, i + 4);
         const resp = await Promise.allSettled(lote.map(buscarCotacao));
         resp.forEach((r, k) => {
             if (r.status === 'fulfilled') cache[lote[k]] = r.value;
-            else { falhas.push(lote[k]); if (/tempo esgotado|Failed to fetch|NetworkError|Load failed/i.test(r.reason?.message || '')) semRede++; }
+            else { falhas.push(lote[k]); if (r.reason?.status && !statusFalha) statusFalha = r.reason.status; if (/tempo esgotado|Failed to fetch|NetworkError|Load failed/i.test(r.reason?.message || '')) semRede++; }
         });
     }
     gravarLocal(CHAVE_CACHE, cache);
@@ -470,9 +506,10 @@ async function atualizarCotacoes(forcar) {
         aviso(`A brapi não respondeu a tempo (${falhas.join(', ')}) — internet lenta ou instável? Mostrando os últimos valores guardados; toque em atualizar para tentar de novo.`);
     } else if (falhas.length) {
         const token = lerLocal(CHAVE_TOKEN, '');
+        const motivo = statusFalha ? motivoBrapi(statusFalha) : '';
         aviso(`Não consegui cotar: ${falhas.join(', ')}.` +
-              (token ? ' Confira se o ticker existe na B3.'
-                     : ' Sem token da brapi só PETR4, VALE3, MGLU3 e ITUB4 funcionam — cadastre o token em Configurações.') +
+              (!token ? ' Sem token da brapi só PETR4, VALE3, MGLU3 e ITUB4 funcionam — cadastre o token em Configurações.'
+                      : motivo || ' Confira se o ticker existe na B3.') +
               ' (usando último valor guardado, se houver)');
     } else {
         aviso('');
