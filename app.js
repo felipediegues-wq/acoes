@@ -45,13 +45,26 @@ async function buscar(url, opcoes = {}, ms = 12000) {
 const CHAVE_PAUSA = 'brapi_pausa_ate';
 const usaToken = (url, opcoes) => /[?&]token=/.test(url) || !!opcoes?.headers?.Authorization;
 const brapiPausada = () => Date.now() < (Number(lerLocal(CHAVE_PAUSA, 0)) || 0);
-function liberarBrapi() { gravarLocal(CHAVE_PAUSA, 0); }
+// Teto diário de consultas com token neste aparelho (a cota é janela móvel de 30 dias:
+// 1.000 ÷ 30 ≈ 33/dia). Passou do teto, o automático para até amanhã; o botão atualizar libera +5.
+const chaveUso = () => 'brapi_uso_' + new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+const usoHoje = () => lerLocal(chaveUso(), { n: 0, extra: 0 });
+const tetoDia = () => (Number(APP_CONFIG.BRAPI_LIMITE_DIA) || 40) + (usoHoje().extra || 0);
+function liberarBrapi() {
+    gravarLocal(CHAVE_PAUSA, 0);
+    const u = usoHoje(); if (u.n >= tetoDia()) { u.extra = (u.extra || 0) + 5; gravarLocal(chaveUso(), u); }
+}
 
 async function buscarBrapiAgora(url, opcoes, ms) {
     const comToken = usaToken(url, opcoes);
     if (comToken && brapiPausada()) {
         ultimoErroBrapi = { status: 429, em: Date.now() };
         return new Response(null, { status: 429 });
+    }
+    if (comToken) {
+        const u = usoHoje();
+        if (u.n >= tetoDia()) { ultimoErroBrapi = { status: 'teto', em: Date.now() }; return new Response(null, { status: 429 }); }
+        u.n++; gravarLocal(chaveUso(), u);
     }
     for (let tentativa = 0; ; tentativa++) {
         const res = await buscarDireto(url, opcoes, ms);
@@ -68,8 +81,9 @@ async function buscarBrapiAgora(url, opcoes, ms) {
 }
 
 function motivoBrapi(status) {
-    const e = status ? { status } : ultimoErroBrapi;
+    const e = (status && ultimoErroBrapi?.status !== 'teto') ? { status } : ultimoErroBrapi;
     if (!e) return '';
+    if (e.status === 'teto') return ` Hoje este aparelho já fez ${usoHoje().n} consultas à brapi (teto de ${tetoDia()}/dia para não estourar as 1.000/mês do plano gratuito). Volta amanhã; o botão atualizar libera mais 5.`;
     if (e.status === 401) return ' A brapi recusou o token (HTTP 401): ele pode ter expirado ou sido trocado — gere um novo em brapi.dev/dashboard e cole em Configurações.';
     if (e.status === 429) return ' A brapi respondeu "limite atingido" (HTTP 429): a cota do plano gratuito (1.000 consultas/mês) acabou — ela renova na data que aparece em brapi.dev/dashboard/billing. Até lá o portal tenta de novo a cada 3 h (ou quando você toca em atualizar).';
     if (e.status === 403) return ' A brapi disse que o plano não inclui esse dado (HTTP 403).';
@@ -1938,7 +1952,7 @@ function abrirDetalheAtivo(ticker) {
 async function consultarDetalhe(t, forcar) {
     const d = DETALHE[t];
     if (!forcar && d && Date.now() - d.em < intervaloAutoMs()) return d;
-    const token = lerLocal(CHAVE_TOKEN, '');
+    const token = SEM_TOKEN.has(t) ? '' : lerLocal(CHAVE_TOKEN, '');
     const tk = token ? '&token=' + encodeURIComponent(token) : '';
     const base = `https://brapi.dev/api/quote/${encodeURIComponent(t)}`;
     let erro = '';
@@ -2070,7 +2084,7 @@ function pontosRegistrados(t) {
 async function consultarIntradia(t, forcar) {
     const d = INTRADIA[t];
     if (!forcar && d && Date.now() - d.em < (d.erro ? 60 * 60 * 1000 : intervaloAutoMs())) return d;
-    const token = lerLocal(CHAVE_TOKEN, '');
+    const token = SEM_TOKEN.has(t) ? '' : lerLocal(CHAVE_TOKEN, '');
     try {
         const res = await buscar(`https://brapi.dev/api/quote/${encodeURIComponent(t)}?range=1d&interval=5m` +
                                  (token ? '&token=' + encodeURIComponent(token) : ''), {}, 15000);

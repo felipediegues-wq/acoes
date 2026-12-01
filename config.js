@@ -14,8 +14,11 @@ window.APP_CONFIG = {
     // Plano gratuito da brapi (dez/2026): 1.000 chamadas/mês, 1 ticker por chamada,
     // 1 chamada por vez, cotação com ~30 min de atraso. PETR4, VALE3, MGLU3 e ITUB4
     // vão sem token (não gastam a cota). Conta: tickers pagos × (60/intervalo) × 8h × 22 dias,
-    // por aparelho aberto. 30 min → 3 tickers (2 ações + Ibovespa) ≈ 1.050/mês.
-    ATUALIZAR_AUTO_MIN: 30,
+    // por aparelho aberto. A cota é janela móvel de 30 dias (≈ 33/dia).
+    //   60 min → 2 ações + Ibovespa ≈ 30/dia + mercado 5/dia (ok com 1 aparelho)
+    ATUALIZAR_AUTO_MIN: 60,
+    // Teto de consultas com token por dia, por aparelho (o automático para ao atingir).
+    BRAPI_LIMITE_DIA: 40,
 
     // Indicadores do quadro "Mercado hoje"
     SERIE_IPCA15: 7478,      // Banco Central (SGS): IPCA-15, variação % mensal
