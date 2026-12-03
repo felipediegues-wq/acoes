@@ -7,7 +7,7 @@
     <title>Meus Investimentos</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
-    <!-- ?v=29: número da versão — obriga o celular a baixar os arquivos novos em vez de usar os guardados -->
+    <!-- ?v=30: número da versão — obriga o celular a baixar os arquivos novos em vez de usar os guardados -->
     <script>
         // aplica o tema salvo antes de desenhar a página
         (function () {
@@ -18,11 +18,11 @@
             document.documentElement.setAttribute('data-tema', t);
         })();
     </script>
-    <link rel="stylesheet" href="style.css?v=29">
-    <link rel="stylesheet" href="temas.css?v=29">
+    <link rel="stylesheet" href="style.css?v=30">
+    <link rel="stylesheet" href="temas.css?v=30">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
-    <script src="config.js?v=29"></script>
+    <script src="config.js?v=30"></script>
 </head>
 <body>
 
@@ -54,6 +54,7 @@
                 <a href="#" data-aba="evolucao">Evolução</a>
                 <a href="#" data-aba="graficos">Gráficos</a>
                 <a href="#" data-aba="ativo">Por ativo</a>
+                <a href="#" data-aba="relatorios">Relatórios</a>
                 <a href="#" data-aba="ordens">Ordens</a>
                 <a href="#" data-aba="proventos">Proventos</a>
                 <a href="#" data-aba="ativos">Ativos</a>
@@ -452,6 +453,52 @@
             </section>
         </section>
 
+        <!-- ================= RELATÓRIOS ================= -->
+        <section id="aba-relatorios" class="aba-conteudo">
+            <section class="painel rel-filtros nao-imprimir">
+                <div id="seg-rel-tipo" class="segmentado rolavel" role="group" aria-label="Relatório">
+                    <button type="button" data-rel-tipo="resumo" class="ativo">Resumo por ativo</button>
+                    <button type="button" data-rel-tipo="mensal">Mês a mês</button>
+                    <button type="button" data-rel-tipo="extrato">Extrato de movimentações</button>
+                </div>
+                <div id="seg-rel-periodo" class="segmentado rolavel" role="group" aria-label="Período">
+                    <button type="button" data-rel-periodo="mes">Mês atual</button>
+                    <button type="button" data-rel-periodo="mesant">Mês anterior</button>
+                    <button type="button" data-rel-periodo="3m">3 meses</button>
+                    <button type="button" data-rel-periodo="6m">6 meses</button>
+                    <button type="button" data-rel-periodo="ano">Ano atual</button>
+                    <button type="button" data-rel-periodo="12m">12 meses</button>
+                    <button type="button" data-rel-periodo="tudo" class="ativo">Tudo</button>
+                </div>
+                <div class="rel-campos">
+                    <label class="inline">De <input type="date" id="rel-de"></label>
+                    <label class="inline">Até <input type="date" id="rel-ate"></label>
+                    <label class="inline">Ativo <select id="rel-ativo"><option value="">Todos</option></select></label>
+                    <div class="rel-botoes">
+                        <button type="button" id="rel-csv" class="btn btn-sec">Exportar planilha (CSV)</button>
+                        <button type="button" id="rel-imprimir" class="btn">Imprimir / PDF</button>
+                    </div>
+                </div>
+            </section>
+
+            <section class="painel sem-padding rel-folha">
+                <div class="painel-topo com-padding rel-cabecalho">
+                    <div>
+                        <h2 id="rel-titulo">Resumo por ativo</h2>
+                        <p class="sutil" id="rel-sub"></p>
+                    </div>
+                    <div id="rel-medida" class="segmentado mini nao-imprimir oculto" role="group" aria-label="Medida">
+                        <button type="button" data-rel-medida="pct" class="ativo">Rentabilidade %</button>
+                        <button type="button" data-rel-medida="rs">Resultado R$</button>
+                    </div>
+                </div>
+                <div id="rel-kpis" class="rel-kpis"></div>
+                <div class="tabela-wrap"><table class="dados rel-tabela" id="rel-tabela"></table></div>
+                <div id="rel-cards" class="so-celular rel-cards"></div>
+                <p class="sutil rel-nota" id="rel-nota"></p>
+            </section>
+        </section>
+
         <!-- ================= ORDENS ================= -->
         <section id="aba-ordens" class="aba-conteudo">
             <form id="form-ordem" class="painel form-grid">
@@ -661,6 +708,7 @@
         <div class="folha-conteudo" role="dialog" aria-label="Mais opções">
             <a href="#" data-aba="ativo">Detalhe por ativo</a>
             <a href="#" data-aba="graficos">Gráficos dos ativos</a>
+            <a href="#" data-aba="relatorios">Relatórios</a>
             <a href="#" data-aba="proventos">Proventos</a>
             <a href="#" data-aba="ativos">Ativos</a>
             <a href="#" data-aba="carteiras">Carteiras</a>
@@ -670,6 +718,6 @@
     </div>
 </div>
 
-<script src="app.js?v=29"></script>
+<script src="app.js?v=30"></script>
 </body>
 </html>

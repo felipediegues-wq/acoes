@@ -99,3 +99,18 @@ Neon, Alto contraste, **Dia & Noite** (claro das 6h às 18h, pelo horário de Br
 
 As cores ficam em `temas.css` (variáveis CSS). Para criar um tema: copie um bloco `html[data-tema="..."]`,
 ajuste as cores e acrescente o nome na lista `TEMAS` do `app.js`.
+
+## Relatórios
+
+Aba **Relatórios** (menu do topo; no celular, em **Mais**). Segue o filtro de carteira do topo e tem período próprio
+(mês atual, mês anterior, 3/6/12 meses, ano atual, tudo ou datas De/Até) e filtro por ativo.
+
+- **Resumo por ativo** — quantidade, preço e valor no início e no fim, compras, vendas, proventos, resultado,
+  rentabilidade, variação da cotação e lucro realizado no período.
+- **Mês a mês** — rentabilidade (%) ou resultado (R$) de cada ativo em cada mês, com a linha da carteira.
+- **Extrato de movimentações** — ordens e proventos em ordem de data, com posição e preço médio após cada uma
+  e o lucro realizado das vendas.
+
+Botões **Exportar planilha (CSV)** (abre no Excel: separador `;` e vírgula decimal) e **Imprimir / PDF**
+(folha A4 deitada, só o relatório). Preços: cotação atual para hoje; para datas passadas, o fechamento gravado
+mais próximo; antes do primeiro fechamento, o preço da última ordem.
