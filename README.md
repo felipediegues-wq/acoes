@@ -105,6 +105,9 @@ ajuste as cores e acrescente o nome na lista `TEMAS` do `app.js`.
 Aba **Relatórios** (menu do topo; no celular, em **Mais**). Segue o filtro de carteira do topo e tem período próprio
 (mês atual, mês anterior, 3/6/12 meses, ano atual, tudo ou datas De/Até) e filtro por ativo.
 
+- **Carteira** — a carteira inteira no período: patrimônio no início e no fim, aportes, resgates, proventos,
+  resultado, rentabilidade (método das cotas), Ibovespa e lucro realizado; gráficos de patrimônio × investido,
+  rentabilidade acumulada × Ibovespa, resultado por mês e alocação; tabela mês a mês e, em "Todas", por carteira.
 - **Resumo por ativo** — quantidade, preço e valor no início e no fim, compras, vendas, proventos, resultado,
   rentabilidade, variação da cotação e lucro realizado no período.
 - **Mês a mês** — rentabilidade (%) ou resultado (R$) de cada ativo em cada mês, com a linha da carteira.

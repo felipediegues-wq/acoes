@@ -2946,7 +2946,7 @@ desenharSeletorTemas();
 //  Resultado = valor final + vendas + proventos − valor inicial − compras
 //  Rentabilidade = resultado ÷ (valor inicial + compras)
 // ====================================================================
-let relTipo = 'resumo', relMedida = 'pct', relPreset = 'tudo';
+let relTipo = 'carteira', relMedida = 'pct', relPreset = 'tudo';
 let REL = null;   // último relatório montado (para CSV/impressão)
 
 function primeiraDataOrdens() {
@@ -3067,13 +3067,16 @@ function renderRelatorios() {
     const F = lerFiltrosRel();
     const nomeCart = filtroCarteira ? carteiraDe(filtroCarteira)?.nome : 'Todas as carteiras';
     const nomeAtivo = F.aid ? ativoDe(Number(F.aid) || F.aid)?.ticker : '';
-    $('rel-sub').textContent = `${nomeCart}${nomeAtivo ? ' · ' + nomeAtivo : ''} · ${dataBR(F.de)} a ${dataBR(F.ate)}` +
+    $('rel-sub').textContent = `${nomeCart}${nomeAtivo && relTipo !== 'carteira' ? ' · ' + nomeAtivo : ''} · ${dataBR(F.de)} a ${dataBR(F.ate)}` +
         ` · gerado em ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })}`;
     $('rel-medida').classList.toggle('oculto', relTipo !== 'mensal');
     document.querySelectorAll('[data-rel-tipo]').forEach(b => b.classList.toggle('ativo', b.dataset.relTipo === relTipo));
     document.querySelectorAll('[data-rel-medida]').forEach(b => b.classList.toggle('ativo', b.dataset.relMedida === relMedida));
     const aid = F.aid ? (DB.ativos.find(a => String(a.id) === F.aid)?.id ?? F.aid) : '';
-    if (relTipo === 'resumo') relResumo(F, aid);
+    limparGraficosRel();
+    $('rel-ativo').closest('label').classList.toggle('oculto', relTipo === 'carteira');
+    if (relTipo === 'carteira') relCarteira(F);
+    else if (relTipo === 'resumo') relResumo(F, aid);
     else if (relTipo === 'mensal') relMensal(F, aid);
     else relExtrato(F, aid);
 }
@@ -3128,6 +3131,14 @@ function relResumo(F, aid) {
                 ${l.varPreco != null ? `<dt>Var. cotação</dt><dd class="${classe(l.varPreco)}">${pct(l.varPreco)}</dd>` : ''}
             </dl>
         </div>`).join('');
+    const P = paletaRel();
+    graficosRel([['rel-g1', 'Resultado por ativo no período', 'baixo'], ['rel-g2', 'Composição no fim do período', 'baixo']]);
+    desenhar('rel-g1', { type: 'bar',
+        data: { labels: R.linhas.map(l => l.ticker), datasets: [{ data: R.linhas.map(l => +l.resultado.toFixed(2)),
+            backgroundColor: R.linhas.map(l => l.resultado >= 0 ? P.alta : P.baixa), borderRadius: 4, maxBarThickness: 26 }] },
+        options: baseOpcoesRel(P, { indexAxis: 'y', fmtX: v => brlCurto(v), dica: (c) => ` ${sinalBrl(c.raw)} · ${R.linhas[c.dataIndex].pct != null ? pct(R.linhas[c.dataIndex].pct) : '—'}` }) });
+    const comp = R.linhas.filter(l => l.vFim > 0.004);
+    desenharRosca('rel-g2', comp.map(l => l.ticker), comp.map(l => l.vFim), P);
     $('rel-nota').textContent = 'Resultado = valor no fim + vendas + proventos − valor no início − compras. Rentabilidade = resultado ÷ (valor no início + compras). ' +
         'Preços: cotação atual para hoje e o fechamento gravado mais próximo para datas passadas; antes do primeiro fechamento, o preço da última ordem.';
 }
@@ -3165,6 +3176,12 @@ function relMensal(F, aid) {
         ativos.map(a => `<tr><td><a href="#" data-ver-ativo="${a.aid}" class="link-ativo">${esc(a.ticker)}</a></td>${porMes.map(R => `<td class="num">${fmt(valor(R, a.aid))}</td>`).join('')}<td class="num forte">${fmt(valor(geral, a.aid))}</td></tr>`).join('') +
         `</tbody><tfoot><tr><td>Carteira</td>${porMes.map(R => `<td class="num">${fmt(tot(R))}</td>`).join('')}<td class="num">${fmt(tot(geral))}</td></tr></tfoot>`;
     $('rel-cards').innerHTML = '';
+    const P = paletaRel();
+    graficosRel([['rel-g1', relMedida === 'pct' ? 'Rentabilidade da carteira por mês' : 'Resultado da carteira por mês', 'largo']]);
+    const vals = porMes.map(R => { const v = tot(R); return v == null ? null : +v.toFixed(2); });
+    desenhar('rel-g1', { type: 'bar',
+        data: { labels: meses.map(rotMes), datasets: [{ data: vals, backgroundColor: vals.map(v => (v || 0) >= 0 ? P.alta : P.baixa), borderRadius: 4, maxBarThickness: 40 }] },
+        options: baseOpcoesRel(P, { fmtY: relMedida === 'pct' ? (v => num(v, 1) + '%') : brlCurto, dica: (c) => ' ' + (c.raw == null ? '—' : relMedida === 'pct' ? pct(c.raw) : sinalBrl(c.raw)) }) });
     $('rel-nota').textContent = (relMedida === 'pct'
         ? 'Rentabilidade de cada mês = resultado do mês ÷ (valor no início do mês + compras do mês). '
         : 'Resultado de cada mês = valor no fim + vendas + proventos − valor no início − compras. ') +
@@ -3231,7 +3248,191 @@ function relExtrato(F, aid) {
                 <dt>Carteira</dt><dd>${esc(l.cart)}</dd>
             </dl>
         </div>`).join('');
+    const P = paletaRel(), porMesE = new Map();
+    for (const l of linhas) {
+        const m = l.d.slice(0, 7), x = porMesE.get(m) || { c: 0, v: 0, p: 0 };
+        if (l.tipo === 'Compra') x.c += l.valor; else if (l.tipo === 'Venda') x.v += l.valor; else x.p += l.valor;
+        porMesE.set(m, x);
+    }
+    const mesesE = [...porMesE.keys()].sort();
+    graficosRel([['rel-g1', 'Movimentações por mês', 'largo']]);
+    desenhar('rel-g1', { type: 'bar',
+        data: { labels: mesesE.map(rotMes), datasets: [
+            { label: 'Compras', data: mesesE.map(m => +porMesE.get(m).c.toFixed(2)), backgroundColor: P.azul, borderRadius: 4, maxBarThickness: 30 },
+            { label: 'Vendas', data: mesesE.map(m => +porMesE.get(m).v.toFixed(2)), backgroundColor: P.amarelo, borderRadius: 4, maxBarThickness: 30 },
+            { label: 'Proventos', data: mesesE.map(m => +porMesE.get(m).p.toFixed(2)), backgroundColor: P.alta, borderRadius: 4, maxBarThickness: 30 }] },
+        options: baseOpcoesRel(P, { legenda: true, fmtY: brlCurto, dica: (c) => ` ${c.dataset.label}: ${brl.format(c.raw)}` }) });
     $('rel-nota').textContent = 'Preço médio pela regra da Receita: venda não altera o PM; posição zerada recomeça o PM. Lucro realizado = qtd × (preço de venda − PM) − taxas.';
+}
+
+// ---------- gráficos dos relatórios ----------
+let imprimindoRel = false;
+function paletaRel() {
+    return imprimindoRel
+        ? { texto: '#111', sutil: '#555', linha: '#e2e2e2', forte: '#999', alta: '#13804a', baixa: '#c0262d', azul: '#1f5fbf', amarelo: '#c98a00', dica: '#fff',
+            cores: ['#1f5fbf', '#13804a', '#c98a00', '#c0262d', '#7b4bb7', '#0f8b8d', '#d9622b', '#5a6b7b', '#b5338a', '#6b8e23'] }
+        : { texto: TC.texto, sutil: TC.sutil, linha: TC.linha, forte: TC.bordaForte, alta: TC.alta, baixa: TC.baixa, azul: TC.azul, amarelo: TC.amarelo, dica: TC.topo, cores: CORES };
+}
+function limparGraficosRel() {
+    for (const id of Object.keys(GRAFICOS)) if (id.startsWith('rel-g')) { GRAFICOS[id].destroy(); delete GRAFICOS[id]; }
+    $('rel-graficos').innerHTML = '';
+}
+function graficosRel(lista) {   // [[id, título, 'largo'|'baixo'|'']]
+    $('rel-graficos').innerHTML = lista.map(([id, tit, cls]) =>
+        `<figure class="rel-graf ${cls || ''}"><figcaption>${tit}</figcaption><div class="canvas-box"><canvas id="${id}" role="img" aria-label="${tit}"></canvas></div></figure>`).join('');
+}
+function baseOpcoesRel(P, o = {}) {
+    const eixo = (fmt) => ({ ticks: { color: P.sutil, maxRotation: 0, autoSkipPadding: 14, ...(fmt ? { callback: (v) => fmt(v) } : {}) }, grid: { color: (c) => c.tick?.value === 0 ? P.forte : P.linha }, border: { color: P.linha } });
+    const x = eixo(o.fmtX), y = eixo(o.fmtY);
+    if (o.indexAxis === 'y') y.grid = { display: false }; else x.grid = { display: false };
+    const sc = { x, y };
+    if (o.y2) sc.y2 = { position: 'right', ticks: { color: P.sutil, callback: o.y2 }, grid: { display: false }, border: { color: P.linha } };
+    return {
+        responsive: true, maintainAspectRatio: false, animation: false, indexAxis: o.indexAxis || 'x',
+        interaction: { mode: o.indexAxis === 'y' ? 'nearest' : 'index', intersect: false },
+        plugins: {
+            legend: { display: !!o.legenda, labels: { color: P.texto, boxWidth: 12, boxHeight: 12, usePointStyle: true } },
+            tooltip: { backgroundColor: P.dica, borderColor: P.forte, borderWidth: 1, titleColor: P.texto, bodyColor: P.texto,
+                       callbacks: o.dica ? { label: o.dica, ...(o.titulo ? { title: o.titulo } : {}) } : {} }
+        },
+        scales: sc
+    };
+}
+function desenharRosca(id, rotulos, valores, P) {
+    const total = valores.reduce((s, v) => s + v, 0);
+    desenhar(id, { type: 'doughnut',
+        data: { labels: rotulos, datasets: [{ data: valores.map(v => +v.toFixed(2)), backgroundColor: rotulos.map((_, i) => P.cores[i % P.cores.length]), borderColor: imprimindoRel ? '#fff' : TC.painel, borderWidth: 2 }] },
+        options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: '58%',
+            plugins: { legend: { position: 'right', labels: { color: P.texto, boxWidth: 12, boxHeight: 12, usePointStyle: true,
+                generateLabels: (ch) => ch.data.labels.map((l, i) => ({ text: `${l}  ${num(valores[i] / total * 100, 1)}%`, fillStyle: ch.data.datasets[0].backgroundColor[i], strokeStyle: 'transparent', fontColor: P.texto, index: i, pointStyle: 'circle' })) } },
+                tooltip: { backgroundColor: P.dica, borderColor: P.forte, borderWidth: 1, titleColor: P.texto, bodyColor: P.texto,
+                    callbacks: { label: (c) => ` ${c.label}: ${brl.format(c.raw)} (${num(c.raw / total * 100, 1)}%)` } } } } });
+}
+// na impressão, redesenha os gráficos com cores para papel branco
+window.addEventListener('beforeprint', () => { if (abaAtual !== 'relatorios') return; imprimindoRel = true; renderRelatorios(); Object.keys(GRAFICOS).filter(k => k.startsWith('rel-g')).forEach(k => GRAFICOS[k].resize()); });
+window.addEventListener('afterprint', () => { if (!imprimindoRel) return; imprimindoRel = false; renderRelatorios(); });
+if (window.matchMedia) matchMedia('print').addEventListener?.('change', (m) => {
+    if (abaAtual !== 'relatorios') return;
+    if (m.matches && !imprimindoRel) { imprimindoRel = true; renderRelatorios(); }
+    Object.keys(GRAFICOS).filter(k => k.startsWith('rel-g')).forEach(k => GRAFICOS[k].resize());
+});
+
+// ---------- relatório da carteira ----------
+function numerosCarteiraRel(cids, de, ate) {
+    const base = montarBase(cids);
+    const serie = montarSerie(cids, base.datas, base.precosPorData, base.posPorData);
+    const dr = (d) => d === 'AGORA' ? hojeSP() : d;
+    let b = null; const pts = [];
+    for (const p of serie) { const d = dr(p.data); if (d < de) { if (p.ativo) b = p; } else if (d <= ate && p.ativo) pts.push({ ...p, dia: d }); }
+    const antes = somaDias(de, -1);
+    const { aportes, resgates } = fluxoEntre(cids, antes, ate);
+    const prov = proventosEntre(cids, antes, ate);
+    const ult = pts.at(-1), cotaBase = b ? b.cota : 1;
+    const vIni = b ? b.V : 0, vFim = ult ? ult.V : 0;
+    const ib = (p) => p ? base.precosPorData.get(p.data)?.[IBOV] ?? null : null;
+    const ibI = ib(b) ?? ib(pts[0]), ibF = ib(ult);
+    let realizado = 0;
+    const pi = posicaoPorAtivo(cids, antes), pf = posicaoPorAtivo(cids, ate >= hojeSP() ? null : ate);
+    for (const v of pf.values()) realizado += v.realizado;
+    for (const v of pi.values()) realizado -= v.realizado;
+    // meses dentro do período
+    const meses = [], ultimoDoMes = new Map();
+    for (const p of pts) ultimoDoMes.set(p.dia.slice(0, 7), p);
+    let ant = b;
+    for (const [mes, p] of ultimoDoMes) {
+        const dIni = ant ? dr(ant.data) : antes;
+        const f = fluxoEntre(cids, dIni, p.dia), pr = proventosEntre(cids, dIni, p.dia), v0 = ant ? ant.V : 0;
+        const i0 = ib(ant), i1 = ib(p);
+        meses.push({ mes, agora: p.data === 'AGORA', vIni: v0, aportes: f.aportes, resgates: f.resgates, prov: pr, vFim: p.V, investido: p.I,
+                     resultado: p.V - v0 - f.aportes + f.resgates + pr, rent: (p.cota / (ant ? ant.cota : cotaBase) - 1) * 100,
+                     acum: (p.cota / cotaBase - 1) * 100, ibov: i0 && i1 ? (i1 / i0 - 1) * 100 : null });
+        ant = p;
+    }
+    return { base, pts, b, cotaBase, ult, vIni, vFim, aportes, resgates, prov, realizado, meses,
+             resultado: vFim - vIni - aportes + resgates + prov,
+             rent: ult ? (ult.cota / cotaBase - 1) * 100 : null,
+             ibov: ibI && ibF && ult ? (ibF / ibI - 1) * 100 : null, ibI };
+}
+
+function relCarteira(F) {
+    $('rel-titulo').textContent = 'Carteira — evolução no período';
+    const N = numerosCarteiraRel(F.cids, F.de, F.ate);
+    const P = paletaRel();
+    $('rel-kpis').innerHTML = [
+        ['Patrimônio no início', brl.format(N.vIni)], ['Aportes (compras)', brl.format(N.aportes)], ['Resgates (vendas)', brl.format(N.resgates)],
+        ['Proventos', brl.format(N.prov)], ['Patrimônio no fim', brl.format(N.vFim)],
+        ['Resultado', celRs(N.resultado)], ['Rentabilidade', celPct(N.rent)],
+        ['Ibovespa no período', celPct(N.ibov)], ['Lucro realizado', Math.abs(N.realizado) > 0.004 ? celRs(N.realizado) : '—']
+    ].map(([r, v]) => `<div><span>${r}</span><strong>${v}</strong></div>`).join('');
+    if (!N.pts.length) {
+        $('rel-tabela').innerHTML = vazioRel(1, 'Sem fechamentos gravados neste período — a evolução da carteira começa no primeiro fechamento salvo.');
+        $('rel-cards').innerHTML = ''; $('rel-nota').textContent = ''; REL = null; return;
+    }
+    const rot = N.pts.map(p => p.data === 'AGORA' ? 'Agora' : dataBR(p.dia).slice(0, 5));
+    const rotLongo = (it) => { const p = N.pts[it[0].dataIndex]; return p.data === 'AGORA' ? 'Agora (cotação atual)' : dataBR(p.dia); };
+    graficosRel([['rel-g1', 'Patrimônio × valor investido', ''], ['rel-g2', 'Rentabilidade acumulada × Ibovespa', ''],
+                 ['rel-g3', 'Resultado por mês', ''], ['rel-g4', 'Alocação no fim do período', '']]);
+    desenhar('rel-g1', { type: 'line',
+        data: { labels: rot, datasets: [
+            { label: 'Patrimônio', data: N.pts.map(p => +p.V.toFixed(2)), borderColor: P.azul, backgroundColor: hexParaRgba(P.azul, .12), fill: true, borderWidth: 2, pointRadius: 0, tension: .25 },
+            { label: 'Investido', data: N.pts.map(p => +p.I.toFixed(2)), borderColor: P.sutil, borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0, stepped: true }] },
+        options: baseOpcoesRel(P, { legenda: true, fmtY: brlCurto, titulo: rotLongo, dica: (c) => ` ${c.dataset.label}: ${brl.format(c.raw)}` }) });
+    const ibA = N.pts.map(p => { const v = N.base.precosPorData.get(p.data)?.[IBOV]; return v && N.ibI ? +((v / N.ibI - 1) * 100).toFixed(2) : null; });
+    desenhar('rel-g2', { type: 'line',
+        data: { labels: rot, datasets: [
+            { label: 'Carteira', data: N.pts.map(p => +((p.cota / N.cotaBase - 1) * 100).toFixed(2)), borderColor: P.alta, backgroundColor: P.alta, borderWidth: 2, pointRadius: 0, tension: .25 },
+            { label: 'Ibovespa', data: ibA, borderColor: P.amarelo, backgroundColor: P.amarelo, borderWidth: 1.5, pointRadius: 0, tension: .25, spanGaps: true }] },
+        options: baseOpcoesRel(P, { legenda: true, fmtY: v => num(v, 1) + '%', titulo: rotLongo, dica: (c) => c.raw == null ? null : ` ${c.dataset.label}: ${pct(c.raw)}` }) });
+    desenhar('rel-g3', { type: 'bar',
+        data: { labels: N.meses.map(m => rotMes(m.mes) + (m.agora ? '*' : '')), datasets: [{ label: 'Resultado', data: N.meses.map(m => +m.resultado.toFixed(2)),
+            backgroundColor: N.meses.map(m => m.resultado >= 0 ? P.alta : P.baixa), borderRadius: 4, maxBarThickness: 44 }] },
+        options: baseOpcoesRel(P, { fmtY: brlCurto, dica: (c) => { const m = N.meses[c.dataIndex]; return ` ${sinalBrl(m.resultado)} · ${pct(m.rent)}${m.ibov != null ? ' (Ibov ' + pct(m.ibov) + ')' : ''}`; } }) });
+    // alocação: posição no último ponto
+    const pos = N.base.posPorData.get(N.ult.data), precos = N.base.precosPorData.get(N.ult.data) || {}, aloc = new Map();
+    for (const p of pos.values()) {
+        if (!F.cids.has(p.carteira_id) || p.qtd <= 0) continue;
+        const t = normTicker(ativoDe(p.ativo_id)?.ticker);
+        aloc.set(t, (aloc.get(t) || 0) + p.qtd * (precos[t] ?? p.pm));
+    }
+    const al = [...aloc].sort((a, b) => b[1] - a[1]);
+    desenharRosca('rel-g4', al.map(x => x[0]), al.map(x => x[1]), P);
+
+    // tabela mês a mês (+ por carteira quando "Todas")
+    const cab = ['Mês', 'Patrimônio início', 'Aportes', 'Resgates', 'Proventos', 'Patrimônio fim', 'Resultado', 'Rentab. mês', 'Acumulada', 'Ibovespa'];
+    REL = { nome: 'carteira_evolucao', cab: cab.map(c => /Rentab|Acumulada|Ibovespa/.test(c) ? c + ' %' : c),
+        linhas: N.meses.map(m => [rotMes(m.mes) + (m.agora ? ' (até agora)' : ''), m.vIni, m.aportes, m.resgates, m.prov, m.vFim, m.resultado, m.rent, m.acum, m.ibov]),
+        total: ['Período', N.vIni, N.aportes, N.resgates, N.prov, N.vFim, N.resultado, N.rent, N.rent, N.ibov] };
+    let html = `<thead><tr>${cab.map((c, i) => `<th class="${i ? 'num' : ''}">${c}</th>`).join('')}</tr></thead><tbody>` +
+        N.meses.map(m => `<tr><td>${rotMes(m.mes)}${m.agora ? ' <span class="sutil">(até agora)</span>' : ''}</td>
+            <td class="num">${brl.format(m.vIni)}</td><td class="num">${rsOuTraco(m.aportes)}</td><td class="num">${rsOuTraco(m.resgates)}</td>
+            <td class="num">${rsOuTraco(m.prov)}</td><td class="num">${brl.format(m.vFim)}</td><td class="num">${celRs(m.resultado)}</td>
+            <td class="num">${celPct(m.rent)}</td><td class="num">${celPct(m.acum)}</td><td class="num">${celPct(m.ibov)}</td></tr>`).join('') +
+        `</tbody><tfoot><tr><td>Período</td><td class="num">${brl.format(N.vIni)}</td><td class="num">${brl.format(N.aportes)}</td><td class="num">${brl.format(N.resgates)}</td>
+            <td class="num">${brl.format(N.prov)}</td><td class="num">${brl.format(N.vFim)}</td><td class="num">${celRs(N.resultado)}</td>
+            <td class="num">${celPct(N.rent)}</td><td></td><td class="num">${celPct(N.ibov)}</td></tr></tfoot>`;
+    let cards = N.meses.map(m => `<div class="rel-card"><div class="rel-card-topo"><strong>${rotMes(m.mes)}${m.agora ? ' (até agora)' : ''}</strong>
+        <span class="${classe(m.resultado)}">${sinalBrl(m.resultado)} · ${pct(m.rent)}</span></div><dl>
+        <dt>Patrimônio</dt><dd>${brl.format(m.vIni)} → ${brl.format(m.vFim)}</dd>
+        ${m.aportes ? `<dt>Aportes</dt><dd>${brl.format(m.aportes)}</dd>` : ''}${m.resgates ? `<dt>Resgates</dt><dd>${brl.format(m.resgates)}</dd>` : ''}
+        ${m.prov ? `<dt>Proventos</dt><dd>${brl.format(m.prov)}</dd>` : ''}
+        <dt>Acumulada</dt><dd class="${classe(m.acum)}">${pct(m.acum)}</dd>${m.ibov != null ? `<dt>Ibovespa</dt><dd class="${classe(m.ibov)}">${pct(m.ibov)}</dd>` : ''}</dl></div>`).join('');
+    if (!filtroCarteira && DB.carteiras.length > 1) {
+        const porC = DB.carteiras.map(c => ({ c, n: numerosCarteiraRel(new Set([c.id]), F.de, F.ate) })).filter(x => x.n.pts.length || x.n.aportes);
+        if (porC.length) {
+            html += `<tbody class="rel-sub-bloco"><tr class="grupo"><td colspan="10">Por carteira</td></tr>` + porC.map(({ c, n }) => `<tr><td>${esc(c.nome)}</td>
+                <td class="num">${brl.format(n.vIni)}</td><td class="num">${rsOuTraco(n.aportes)}</td><td class="num">${rsOuTraco(n.resgates)}</td>
+                <td class="num">${rsOuTraco(n.prov)}</td><td class="num">${brl.format(n.vFim)}</td><td class="num">${celRs(n.resultado)}</td>
+                <td class="num">${celPct(n.rent)}</td><td></td><td></td></tr>`).join('') + '</tbody>';
+            cards += `<div class="rel-card-titulo">Por carteira</div>` + porC.map(({ c, n }) => `<div class="rel-card"><div class="rel-card-topo"><strong>${esc(c.nome)}</strong>
+                <span class="${classe(n.resultado)}">${sinalBrl(n.resultado)} · ${n.rent != null ? pct(n.rent) : '—'}</span></div><dl>
+                <dt>Patrimônio</dt><dd>${brl.format(n.vIni)} → ${brl.format(n.vFim)}</dd></dl></div>`).join('');
+            REL.linhas.push([], ['Por carteira'], ...porC.map(({ c, n }) => [c.nome, n.vIni, n.aportes, n.resgates, n.prov, n.vFim, n.resultado, n.rent, '', '']));
+        }
+    }
+    $('rel-tabela').innerHTML = html;
+    $('rel-cards').innerHTML = cards;
+    $('rel-nota').textContent = 'Rentabilidade pelo método das cotas (o mesmo da tela Evolução): aportes e resgates não contam como ganho. ' +
+        'Resultado = patrimônio no fim + resgates + proventos − patrimônio no início − aportes. A evolução usa os fechamentos diários gravados; * = mês em andamento.';
 }
 
 function exportarCsvRel() {

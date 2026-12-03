@@ -527,3 +527,26 @@ table.dados.rel-tabela th { font-size: 11px; letter-spacing: .03em; }
     .tag-tipo { background: none !important; color: #111 !important; padding: 0 !important; }
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+.rel-graficos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; border-bottom: 1px solid var(--linha); }
+.rel-graficos:empty { display: none; }
+.rel-graf { margin: 0; padding: 16px 22px 14px; border-right: 1px solid var(--linha); border-bottom: 1px solid var(--linha); min-width: 0; }
+.rel-graf.largo { grid-column: 1 / -1; }
+.rel-graf figcaption { font-size: 13px; font-weight: 600; color: var(--texto); margin-bottom: 8px; }
+.rel-graf .canvas-box { height: 250px; }
+.rel-graf.baixo .canvas-box { height: 230px; }
+.rel-card-titulo { margin: 14px 0 2px; font-size: 12px; color: var(--sutil); text-transform: uppercase; letter-spacing: .05em; }
+@media (max-width: 760px) {
+    .rel-graficos { grid-template-columns: 1fr; }
+    .rel-graf { padding: 14px 14px 10px; border-right: 0; }
+    .rel-graf .canvas-box, .rel-graf.baixo .canvas-box { height: 210px; }
+}
+@media print {
+    .rel-graficos { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; border-color: #ddd !important; }
+    .rel-kpis { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)) !important; }
+    .rel-graf { border-color: #ddd !important; padding: 8px 10px !important; break-inside: avoid; }
+    .rel-graf figcaption { color: #111 !important; }
+    .rel-graf .canvas-box { height: auto !important; }
+    .rel-graf canvas { width: 100% !important; height: auto !important; max-height: 230px; object-fit: contain; }
+    table.dados tr.grupo td { background: #eee !important; }
+}
