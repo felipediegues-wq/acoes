@@ -523,6 +523,7 @@ function tickersEmUso() {
 // ====================================================================
 const CHAVE_PLANILHA = 'planilha_cotacoes';
 const CHAVE_VEZ = 'cotacao_vez';
+const CHAVE_PLANILHA_TUDO = 'planilha_tudo_v1';
 var planilhaEmVoo = 0;   // var: o tratador de erro global lê antes desta linha
 let statusPlanilha = null;   // { em, ok, n, faltam:[], erro }
 
@@ -602,6 +603,7 @@ async function cotarViaPlanilha(lista) {
     if (!id) return r;
     try {
         const tudo = interpretarPlanilha(await lerPlanilhaGviz(id));
+        gravarLocal(CHAVE_PLANILHA_TUDO, { em: Date.now(), itens: tudo });   // usado também em "Mercado hoje"
         for (const t of lista) if (tudo[t]) r.ok[t] = tudo[t];
         statusPlanilha = { em: Date.now(), ok: true, n: Object.keys(tudo).length,
                            faltam: [...tickersEmUso(), IBOV].filter(t => !tudo[t]) };
@@ -827,7 +829,8 @@ function renderMercado() {
     // ---------- Indicadores: Ibovespa, dólar, volume, IPCA-15 ----------
     const c = COTACOES[IBOV];
     const d = INDICADORES.dolar, ip = INDICADORES.ipca15;
-    const volume = MERCADO?.itens ? MERCADO.itens.reduce((s, x) => s + (x.vol || 0) * x.preco, 0) : 0;
+    const FM = fonteMercado();
+    const volume = FM?.itens ? FM.itens.reduce((s, x) => s + (x.vol || 0) * x.preco, 0) : 0;
     const linhaInd = (nome, valor, detalhe, titulo = '') => `
         <div class="ind-item" ${titulo ? `title="${esc(titulo)}"` : ''}>
             <span class="ind-nome">${nome}</span>
@@ -846,17 +849,17 @@ function renderMercado() {
             d?.preco ? `<span class="${classe(d.v)}">${seta(d.v)}${pct(d.v)}</span>` : '',
             d?.preco ? `À vista, compra · ${d.fonte} · ${horaSP(d.em)}` : (d?.erro || ''))}
         ${linhaInd('Volume financeiro',
-            volume > 0 ? bilhoes(volume) : indisp(MERCADO?.erro ? 'indisponível' : '…'),
-            volume > 0 ? '<small class="sutil">aprox.</small>' : '',
-            'Soma de volume × preço das 200 maiores ações da B3 no dia (aproximação do volume da bolsa)')}
+            volume > 0 ? bilhoes(volume) : indisp(MERCADO?.erro || !FM ? 'indisponível' : '…'),
+            volume > 0 ? `<small class="sutil">${FM.hoje ? 'aprox.' : 'de ' + dataBR(FM.dia).slice(0, 5)}</small>` : '',
+            `Soma de volume × preço das ${FM?.itens?.length || 0} ações da lista (${FM?.fonte || '—'}) — aproximação do volume da bolsa`)}
         ${linhaInd(ip?.mes ? `IPCA-15 <small class="sutil">${mesCurto(ip.mes)}</small>` : 'IPCA-15',
             ip?.valor != null ? `${num(ip.valor)}%` : indisp(ip?.erro ? 'indisponível' : '…'),
             ip?.acum12 != null ? `<small class="sutil">12m</small> ${num(ip.acum12)}%` : '',
             ip?.erro ? 'Banco Central: ' + ip.erro : 'Prévia da inflação (IBGE), variação no mês · fonte: Banco Central (SGS)')}`;
 
     // ---------- maiores altas / baixas ----------
-    if (!MERCADO) { $('lista-altas').innerHTML = $('lista-baixas').innerHTML = '<p class="mercado-aviso">Carregando…</p>'; return; }
-    if (MERCADO.erro) {
+    if (!FM && !MERCADO) { $('lista-altas').innerHTML = $('lista-baixas').innerHTML = '<p class="mercado-aviso">Carregando…</p>'; return; }
+    if (!FM) {
         const msg = `<p class="mercado-aviso">A lista não veio da brapi (${esc(MERCADO.erro)}). ` +
             (lerLocal(CHAVE_TOKEN, '') ? 'Provavelmente o seu plano da brapi não libera essa consulta.' : 'Cadastre o token da brapi em Configurações.') + '</p>';
         $('lista-altas').innerHTML = msg; $('lista-baixas').innerHTML = '';
@@ -864,9 +867,9 @@ function renderMercado() {
         return;
     }
     const indice = new Set((APP_CONFIG.IBOVESPA || []).map(normTicker));
-    let base = MERCADO.itens.filter(x => indice.has(x.t));
+    let base = FM.itens.filter(x => indice.has(x.t));
     let rotulo = 'Ibovespa';
-    if (base.length < 10) { base = MERCADO.itens; rotulo = '200 maiores da B3'; }
+    if (base.length < 10) { base = FM.itens; rotulo = FM.fonte === 'brapi' ? '200 maiores da B3' : 'ações da planilha'; }
     const ordenado = [...base].sort((a, b) => b.v - a.v);
     const altas = ordenado.filter(x => x.v > 0).slice(0, 5);
     const baixas = ordenado.filter(x => x.v < 0).reverse().slice(0, 5);
@@ -880,8 +883,31 @@ function renderMercado() {
     $('lista-baixas').innerHTML = baixas.map(item).join('') || '<p class="mercado-aviso">Nenhuma ação em baixa.</p>';
     document.querySelectorAll('.mov-col h3')[0].textContent = `Maiores altas · ${rotulo}`;
     document.querySelectorAll('.mov-col h3')[1].textContent = `Maiores baixas · ${rotulo}`;
-    $('mercado-info').textContent = `${base.length} ações · atualizado ${horaSP(MERCADO.em)}` +
-        (MERCADO.erroRecente ? ' (última tentativa falhou)' : '');
+    const info = $('mercado-info');
+    info.textContent = `${base.length} ações · ${FM.fonte} · ` + (FM.hoje ? `atualizado ${horaSP(FM.em)}` :
+        `DADOS DE ${dataBR(FM.dia).slice(0, 5)} às ${horaSP(FM.em)} — desatualizado` +
+        (FM.fonte === 'brapi' ? ' (a brapi está sem cota; ponha as ações do Ibovespa na planilha para atualizar por ela)' : ''));
+    info.classList.toggle('aviso-texto', !FM.hoje);
+}
+
+// lista para "maiores altas/baixas": a mais recente entre a brapi e a planilha
+// (a planilha serve quando tem pelo menos 10 ações do Ibovespa)
+function fonteMercado() {
+    const indice = new Set((APP_CONFIG.IBOVESPA || []).map(normTicker));
+    const nomes = new Map((MERCADO?.itens || []).map(x => [x.t, x.nome]));
+    for (const a of DB.ativos) if (!nomes.has(normTicker(a.ticker))) nomes.set(normTicker(a.ticker), a.nome || '');
+    const PL = lerLocal(CHAVE_PLANILHA_TUDO, null);
+    const plItens = PL?.itens ? Object.entries(PL.itens).filter(([t]) => t !== IBOV)
+        .map(([t, q]) => ({ t, nome: nomes.get(t) || '', preco: q.preco, v: q.variacao, vol: q.volume || 0 })) : [];
+    const brapiOk = MERCADO?.itens?.length && !MERCADO.erro;
+    const plOk = plItens.filter(x => indice.has(x.t)).length >= 10;
+    let F = null;
+    if (plOk && (!brapiOk || PL.em >= MERCADO.em)) F = { itens: plItens, em: PL.em, fonte: 'planilha Google' };
+    else if (brapiOk) F = { itens: MERCADO.itens, em: MERCADO.em, fonte: 'brapi' };
+    if (!F) return null;
+    F.dia = new Date(F.em).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+    F.hoje = F.dia === hojeSP();
+    return F;
 }
 
 // ====================================================================
@@ -2354,7 +2380,9 @@ function desenharDetalhe(t, det) {
 
     // ---------- aviso ----------
     const av = $('det-aviso');
-    const msgAviso = det?.erro
+    const msgAviso = det?.erro && cot?.fonte === 'planilha'
+        ? `Cotação e dados do dia vêm da planilha Google. Histórico de 3 meses, valor de mercado e P/L dependem da brapi, que não respondeu (${det.erro})${String(det.erro).includes('429') ? ' — cota do plano gratuito esgotada; ela renova sozinha (veja a data em brapi.dev/dashboard)' : ''}.`
+        : det?.erro
         ? `Não consegui buscar ${t} na brapi (${det.erro}). ${lerLocal(CHAVE_TOKEN, '') ? 'Confira se o ticker existe.' : 'Sem token só PETR4, VALE3, MGLU3 e ITUB4 funcionam — cadastre o token em Configurações.'}`
         : cotacaoDeOntem(t) ? `Início do pregão: a brapi gratuita tem ~30 min de atraso e ainda está mostrando o FECHAMENTO DE ONTEM (${preco != null ? num(preco) : '—'}) e a variação de ontem. O preço de hoje aparece sozinho em alguns minutos.`
         : det?.semHistorico ? 'A brapi não devolveu o histórico de preços para o seu plano; o gráfico usa só os fechamentos gravados pelo portal.' : '';
@@ -2373,7 +2401,7 @@ function desenharDetalhe(t, det) {
             ${deOntem ? '<span class="tag-ontem">fechamento de ontem</span>' : ''}
         </div>
         <span class="sutil">${deOntem ? 'o preço de hoje ainda não chegou na brapi (atraso de ~30 min no plano gratuito)'
-            : dia.hora ? 'dado da brapi de ' + horaSP(dia.hora) + ' · plano gratuito com ~30 min de atraso' : det ? '' : 'carregando…'}</span>`;
+            : dia.hora ? `cotação ${quandoSP(dia.hora)} · ${cot?.fonte === 'planilha' ? 'planilha Google' : 'brapi'} · atraso de ~20–30 min` : det ? '' : 'carregando…'}</span>`;
 
     // ---------- dados de mercado ----------
     const min52 = r.fiftyTwoWeekLow, max52 = r.fiftyTwoWeekHigh;
